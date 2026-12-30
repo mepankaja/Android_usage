@@ -29,8 +29,8 @@ Dark glass-style cards, orange accent, custom two-tone icons and a floating dock
 
 ## 📦 Install
 
-1. Open **[Actions](https://github.com/mepankaja/Android_usage/actions)** and pick the latest successful **Build APK** run.
-2. Download `usage-tracker-apk`, unzip it and install the APK.
+1. Open **[Releases](https://github.com/mepankaja/Android_usage/releases)**.
+2. Download the `.apk` file and install it.
 
 ## 🔐 Setup
 

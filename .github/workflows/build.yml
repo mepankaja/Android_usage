@@ -1,14 +1,38 @@
 name: Build APK
-on: [push, workflow_dispatch]
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.7" }
-      - run: gradle assembleDebug
-      - uses: actions/upload-artifact@v4
-        with: { name: usage-tracker-apk, path: app/build/outputs/apk/debug/app-debug.apk }
+      - name: Build and publish release
+        run: |
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
+            KEYSTORE_FILE="$RUNNER_TEMP/release.p12" gradle assembleRelease
+            TAG="v$VERSION"; APK=app/build/outputs/apk/release/app-release.apk; FLAG=--latest
+            NOTES="Signed release build."
+          else
+            gradle assembleDebug
+            TAG="v$VERSION-debug"; APK=app/build/outputs/apk/debug/app-debug.apk; FLAG=--prerelease
+            NOTES="Test build (debug signed). Add the signing secrets for a release build."
+          fi
+          cp "$APK" "UsageTracker-$TAG.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "UsageTracker-$TAG.apk" --clobber
+          else
+            gh release create "$TAG" "UsageTracker-$TAG.apk" $FLAG --title "Usage Tracker $TAG" --notes "$NOTES" --target "$GITHUB_SHA"
+          fi
