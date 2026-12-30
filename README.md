@@ -63,8 +63,6 @@ gradle assembleDebug
 - [ ] Light theme
 - [ ] Jetpack Compose UI
 
-To enable APK builds, copy `docs/build.yml` to `.github/workflows/build.yml`.
-
 Original plan: [docs/PLAN.md](docs/PLAN.md)
 
 ---
