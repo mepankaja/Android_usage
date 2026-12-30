@@ -27,6 +27,8 @@
 
 Dark glass-style cards, orange accent, custom two-tone icons and a floating dock.
 
+Launch splash, animated charts and lists, and live refresh every 15 seconds.
+
 ## 📦 Install
 
 1. Open **[Releases](https://github.com/mepankaja/Android_usage/releases)**.

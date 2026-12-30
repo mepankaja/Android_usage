@@ -36,6 +36,13 @@ class MainActivity : Activity() {
     private var days = 1
     private var sort = 0
     private var page = 0
+    private var animate = true
+    private var animated = -1
+    private var pulse: android.animation.ObjectAnimator? = null
+    private val ticker = Handler(Looper.getMainLooper())
+    private val refresh = object : Runnable {
+        override fun run() { load(true); ticker.postDelayed(this, 15000) }
+    }
     private var rows = listOf<Stat>()
     private var screen = 0L
     private var unlocks = 0
@@ -85,7 +92,7 @@ class MainActivity : Activity() {
             } to d
         }
         fun paint() = tabs.forEach { (v, d) -> v.background = glass(if (d == days) orange else Color.WHITE, 50) }
-        tabs.forEach { (v, d) -> v.setOnClickListener { days = d; paint(); load() } }
+        tabs.forEach { (v, d) -> v.setOnClickListener { days = d; paint(); bounce(v); animated = -1; load() } }
         paint()
         list = ListView(this).apply {
             divider = ColorDrawable(Color.TRANSPARENT); dividerHeight = dp(10)
@@ -95,6 +102,11 @@ class MainActivity : Activity() {
         list.addHeaderView(dash, null, false)
         root.addView(txt(DateFormat.format("EEEE, d MMMM", System.currentTimeMillis()).toString().uppercase(), 11f, 0xFFD6D0E0.toInt()).apply { letterSpacing = 0.12f })
         root.addView(txt("Usage Tracker", 28f, orange).apply { typeface = Typeface.DEFAULT_BOLD })
+        val live = txt("● LIVE • updates every 15s", 11f, 0xFF4ADE80.toInt())
+        pulse = android.animation.ObjectAnimator.ofFloat(live, "alpha", 1f, 0.25f).apply {
+            duration = 900; repeatCount = -1; repeatMode = android.animation.ValueAnimator.REVERSE; start()
+        }
+        root.addView(live)
         root.addView(header, wide(12)); root.addView(row, wide(12)); root.addView(list, wide(12))
         tabRow = row
         (list.layoutParams as LinearLayout.LayoutParams).apply { height = 0; weight = 1f }
@@ -111,27 +123,52 @@ class MainActivity : Activity() {
         }
         fun mark() = items.forEachIndexed { i, v -> v.background = if (i == minOf(page, 4)) glass(orange, 32) else null
             v.compoundDrawableTintList = ColorStateList.valueOf(if (i == minOf(page, 4)) 0xFFFFB45C.toInt() else 0xFFD6D0E0.toInt()) }
-        items.forEachIndexed { i, v -> v.setOnClickListener { page = i; mark(); render(); list.setSelection(0) } }
+        items.forEachIndexed { i, v -> v.setOnClickListener { page = i; mark(); bounce(v); animate = true; animated = -1; render(); list.setSelection(0) } }
         mark()
         root.addView(dock, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; setMargins(0, dp(8), 0, dp(12)) })
         setContentView(root)
+        if (b == null) {
+            val splash = android.widget.FrameLayout(this).apply { setBackgroundColor(0xFF0E0B16.toInt()); isClickable = true }
+            val logo = ImageView(this).apply { setImageResource(R.mipmap.ic_launcher); scaleX = 0.3f; scaleY = 0.3f; alpha = 0f }
+            splash.addView(logo, android.widget.FrameLayout.LayoutParams(dp(120), dp(120), Gravity.CENTER))
+            addContentView(splash, ViewGroup.LayoutParams(-1, -1))
+            logo.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(600).setInterpolator(android.view.animation.OvershootInterpolator()).start()
+            splash.animate().alpha(0f).setStartDelay(900).setDuration(300).withEndAction { (splash.parent as ViewGroup).removeView(splash) }.start()
+        }
     }
 
-    override fun onResume() { super.onResume(); load() }
+    override fun onResume() {
+        super.onResume(); animate = true; animated = -1; load()
+        pulse?.resume()
+        ticker.postDelayed(refresh, 15000)
+    }
+
+    override fun onPause() { super.onPause(); pulse?.pause(); ticker.removeCallbacks(refresh) }
+
+    private fun enter(v: View, order: Int) {
+        v.alpha = 0f; v.translationY = dp(28).toFloat()
+        v.animate().alpha(1f).translationY(0f).setStartDelay(order * 60L).setDuration(380)
+            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+    }
+
+    private fun bounce(v: View) {
+        v.scaleX = 0.85f; v.scaleY = 0.85f
+        v.animate().scaleX(1f).scaleY(1f).setDuration(350).setInterpolator(android.view.animation.OvershootInterpolator()).start()
+    }
 
     @Suppress("DEPRECATION")
     private fun allowed() = getSystemService(AppOpsManager::class.java)
         .checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName) == AppOpsManager.MODE_ALLOWED
 
-    private fun load() {
+    private fun load(silent: Boolean = false) {
+        if (silent && !allowed()) return
         if (!allowed()) {
             header.visibility = View.VISIBLE
             header.text = "One step left\n\nAllow usage access so your stats can be shown. Your data stays on this phone.\n\nTAP TO ALLOW ›"
             header.setOnClickListener { open(Settings.ACTION_USAGE_ACCESS_SETTINGS) }
             return
         }
-        header.visibility = View.VISIBLE
-        header.text = "Loading…"
+        if (!silent) { header.visibility = View.VISIBLE; header.text = "Loading…" }
         val period = days
         thread {
             val now = System.currentTimeMillis()
@@ -196,7 +233,14 @@ class MainActivity : Activity() {
                 stat(a.packageName).apply { wifi = w; mobile = m }
             }
             val rows = map.values.sortedByDescending { it.time }
-            runOnUiThread { if (period == days) show(rows, screen, unlocks) }
+            runOnUiThread {
+                if (period == days) {
+                    animate = !silent
+                    val scroll = list.onSaveInstanceState()
+                    show(rows, screen, unlocks)
+                    if (silent && scroll != null) list.onRestoreInstanceState(scroll)
+                }
+            }
         }
     }
 
@@ -266,7 +310,7 @@ class MainActivity : Activity() {
         card("Phone battery usage", "Open the system battery screen") { open(Intent.ACTION_POWER_USAGE_SUMMARY) }
         card("Device info", "Model, Android, storage, battery") { page = 5; render(); list.setSelection(0) }
         card("Clear limits", "Remove every app restriction") { getSharedPreferences("limits", MODE_PRIVATE).edit().clear().apply() }
-        card("About", "Usage Tracker 1.0 by Pankaja Meher")
+        card("About", "Usage Tracker 1.1 by Pankaja Meher")
     }
 
     private fun limits() {
@@ -322,7 +366,7 @@ class MainActivity : Activity() {
         if (page == 0) {
         val top = rows.take(5).map { it.time.toFloat() }
         val rest = rows.drop(5).sumOf { it.time }.toFloat()
-        val ring = Chart(this, (top + rest).toFloatArray(), palette, true, "${screen / 3600000}h ${screen / 60000 % 60}m")
+        val ring = Chart(this, (top + rest).toFloatArray(), palette, true, animate = animate, center = "${screen / 3600000}h ${screen / 60000 % 60}m")
         ring.background = glass(radius = 28)
         dash.addView(ring, LinearLayout.LayoutParams(-1, dp(230)))
 
@@ -347,7 +391,7 @@ class MainActivity : Activity() {
             }
         }
         dash.addView(txt("When you use your phone", 16f, orange).apply { typeface = Typeface.DEFAULT_BOLD }, wide(18))
-        dash.addView(Chart(this, hours, palette, false, "").apply { background = glass() }, LinearLayout.LayoutParams(-1, dp(120)).apply { topMargin = dp(6) })
+        dash.addView(Chart(this, hours, palette, false, "", animate).apply { background = glass() }, LinearLayout.LayoutParams(-1, dp(120)).apply { topMargin = dp(6) })
         dash.addView(txt("12 AM               6 AM               12 PM               6 PM", 10f, 0xFFD6D0E0.toInt()), wide(4))
         dash.addView(txt("Top apps", 16f, orange).apply { typeface = Typeface.DEFAULT_BOLD }, wide(18))
         if (rows.isEmpty()) card("Nothing yet", "Use a few apps, then come back")
@@ -388,14 +432,18 @@ class MainActivity : Activity() {
                 col.addView(txt("${dur(s.time)} • ${s.opens} opens • ${size(s.wifi + s.mobile)}", 13f, 0xFFD6D0E0.toInt()))
                 col.addView(ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
                     this.max = 1000
-                    progress = (s.time * 1000 / max).toInt()
+                    val target = (s.time * 1000 / max).toInt()
+                    progress = target
+                    if (animate && i > animated) android.animation.ObjectAnimator.ofInt(this, "progress", 0, target).setDuration(800).start()
                     progressTintList = ColorStateList.valueOf(color)
                 }, wide(4))
                 card.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
                 card.addView(txt("${if (screen > 0) s.time * 100 / screen else 0}%  ›", 13f, color).apply { setPadding(dp(10), 0, 0, 0) })
+                if (animate && i > animated) { animated = i; enter(card, minOf(i, 6)) }
                 return card
             }
         }
+        if (animate) for (i in 0 until dash.childCount) enter(dash.getChildAt(i), i)
         list.setOnItemClickListener { _, _, i, _ -> detail(shown[i - list.headerViewsCount]) }
     }
 
@@ -433,8 +481,6 @@ class MainActivity : Activity() {
             row.addView(txt(right, 13f, 0xFFD6D0E0.toInt()))
             body.addView(row, wide(6))
         }
-        section("Recent sessions")
-        s.sessions.asReversed().take(15).forEach { line(f(it.first), dur(it.second - it.first), orange) }
         section("Screens visited")
         s.screens.entries.sortedByDescending { it.value }.take(10).forEach { line(it.key, "× ${it.value}", palette[2]) }
         section("App info")
@@ -460,10 +506,22 @@ class MainActivity : Activity() {
             addView(body)
         })
         sheet.show()
+        for (i in 0 until body.childCount) enter(body.getChildAt(i), minOf(i, 10))
+        bounce(icon)
     }
 }
 
-class Chart(c: android.content.Context, private val v: FloatArray, private val colors: IntArray, private val ring: Boolean, private val center: String) : View(c) {
+class Chart(c: android.content.Context, private val v: FloatArray, private val colors: IntArray, private val ring: Boolean, private val center: String, private val animate: Boolean) : View(c) {
+    private var grow = 1f
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (animate) android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 1000
+            addUpdateListener { grow = it.animatedValue as Float; invalidate() }
+            start()
+        }
+    }
     private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
 
     override fun onDraw(canvas: android.graphics.Canvas) {
@@ -481,7 +539,7 @@ class Chart(c: android.content.Context, private val v: FloatArray, private val c
             v.forEachIndexed { i, n ->
                 val sweep = n / total * 360
                 paint.color = colors[i % colors.size]
-                canvas.drawArc(x - r, y - r, x + r, y + r, start, (sweep - 1.5f).coerceAtLeast(0f), false, paint)
+                canvas.drawArc(x - r, y - r, x + r, y + r, -90f + (start + 90f) * grow, (sweep * grow - 1.5f).coerceAtLeast(0f), false, paint)
                 start += sweep
             }
             paint.style = android.graphics.Paint.Style.FILL
@@ -497,7 +555,7 @@ class Chart(c: android.content.Context, private val v: FloatArray, private val c
             paint.color = colors[0]
             v.forEachIndexed { i, n ->
                 val x = 12 * d + i * w
-                val top = height - 12 * d - n / max * (height - 24 * d)
+                val top = height - 12 * d - n / max * (height - 24 * d) * grow
                 canvas.drawRoundRect(x + d, top, x + w - d, height - 12 * d, 3 * d, 3 * d, paint)
             }
         }
